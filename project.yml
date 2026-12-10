@@ -1,0 +1,59 @@
+# Generate the Xcode project on a Mac with:  brew install xcodegen && xcodegen
+name: CarLyrics
+options:
+  deploymentTarget:
+    iOS: "26.0"   # CarPlay widgets arrived in iOS 26
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""   # your Apple team ID
+
+targets:
+  CarLyrics:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - target: LyricsWidget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.CarLyrics
+    info:
+      path: App/Info.plist
+      properties:
+        UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [carlyrics]
+        NSAppleMusicUsageDescription: Shows lyrics for the song playing in Apple Music.
+    entitlements:
+      path: App/CarLyrics.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.example.carlyrics]
+    scheme:
+      testTargets: [CarLyricsTests]
+
+  LyricsWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.CarLyrics.LyricsWidget
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Lyrics
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        NSAppleMusicUsageDescription: Shows lyrics for the song playing in Apple Music.
+    entitlements:
+      path: Widget/LyricsWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.example.carlyrics]
+
+  CarLyricsTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests, Shared/LRC.swift]
