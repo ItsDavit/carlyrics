@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import MediaPlayer
+import Security
 
 struct Track { let title: String; let artist: String; let duration: TimeInterval; let position: TimeInterval; let isPlaying: Bool; let fetchedAt: Date }
 
@@ -15,84 +16,124 @@ enum NowPlaying {
     @MainActor static func appleMusic() -> Track? {
         let p = MPMusicPlayerController.systemMusicPlayer
         guard let item = p.nowPlayingItem else { return nil }
+        let position = p.currentPlaybackTime // NaN when the player has no position yet
         return Track(title: item.title ?? "", artist: item.artist ?? "", duration: item.playbackDuration,
-                     position: p.currentPlaybackTime, isPlaying: p.playbackState == .playing, fetchedAt: .now)
+                     position: position.isFinite ? position : 0, isPlaying: p.playbackState == .playing, fetchedAt: .now)
+    }
+}
+
+/// Spotify tokens live in the Keychain, shared with the widget through the App Group, readable only on this device.
+enum Keychain {
+    private static func query(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "CarLyrics",
+         kSecAttrAccount as String: key, kSecAttrAccessGroup as String: Shared.appGroup]
+    }
+
+    static func get(_ key: String) -> String? {
+        var q = query(key)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func set(_ key: String, _ value: String?) throws {
+        SecItemDelete(query(key) as CFDictionary)
+        guard let value else { return }
+        var q = query(key)
+        q[kSecValueData as String] = Data(value.utf8)
+        // AfterFirstUnlock: the widget refreshes while the phone is locked in the car. ThisDeviceOnly: no backups or sync.
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(q as CFDictionary, nil)
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 }
 
 enum Spotify {
     static let clientID = "YOUR_SPOTIFY_CLIENT_ID" // from developer.spotify.com/dashboard
     static let redirectURI = "carlyrics://spotify"  // add this exact URI in the Spotify dashboard
-    private static var d: UserDefaults { Shared.defaults }
+    static var hasClientID: Bool { clientID != "YOUR_SPOTIFY_CLIENT_ID" }
+    static var isConnected: Bool { Keychain.get("spRefresh") != nil }
 
-    // shortcut: tokens sit in App Group UserDefaults; move them to a shared Keychain access group before shipping.
-    static var isConnected: Bool { d.string(forKey: "spRefresh") != nil }
+    static func disconnect() {
+        try? Keychain.set("spAccess", nil)
+        try? Keychain.set("spRefresh", nil)
+        Shared.defaults.removeObject(forKey: "spExpiry")
+    }
 
-    static func newVerifier() -> String {
+    /// 32 random bytes, used for both the PKCE verifier and the anti-forgery `state`.
+    static func random() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { fatalError("no secure randomness") }
         return base64url(Data(bytes))
     }
 
-    static func authorizeURL(verifier: String) -> URL {
+    static func authorizeURL(verifier: String, state: String) -> URL {
         var c = URLComponents(string: "https://accounts.spotify.com/authorize")!
         c.queryItems = [
             .init(name: "client_id", value: clientID),
             .init(name: "response_type", value: "code"),
             .init(name: "redirect_uri", value: redirectURI),
-            .init(name: "scope", value: "user-read-currently-playing"),
+            .init(name: "scope", value: "user-read-currently-playing"), // read-only: the app can't control or change your account
+            .init(name: "state", value: state),
             .init(name: "code_challenge_method", value: "S256"),
             .init(name: "code_challenge", value: base64url(Data(SHA256.hash(data: Data(verifier.utf8))))),
         ]
         return c.url!
     }
 
-    static func finishLogin(callback: URL, verifier: String) async throws {
-        guard let code = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "code" })?.value
-        else { throw URLError(.userAuthenticationRequired) }
+    static func finishLogin(callback: URL, verifier: String, state: String) async throws {
+        let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let value = { (name: String) in items.first(where: { $0.name == name })?.value }
+        // Reject replies we didn't ask for, so nobody can sign this app into their own Spotify account.
+        guard value("state") == state, let code = value("code") else { throw URLError(.userAuthenticationRequired) }
         try await token(["grant_type": "authorization_code", "code": code, "redirect_uri": redirectURI,
                          "client_id": clientID, "code_verifier": verifier])
     }
 
     static func currentlyPlaying() async throws -> Track? {
         let access = try await accessToken()
-        var req = URLRequest(url: URL(string: "https://api.spotify.com/v1/me/player/currently-playing")!)
+        var req = URLRequest(url: URL(string: "https://api.spotify.com/v1/me/player/currently-playing")!, timeoutInterval: 10)
         req.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil } // 204 = nothing playing
         struct R: Decodable {
-            struct Item: Decodable { struct A: Decodable { let name: String }; let name: String; let duration_ms: Double; let artists: [A] }
+            // Podcasts have no artists, so it's optional.
+            struct Item: Decodable { struct A: Decodable { let name: String }; let name: String; let duration_ms: Double; let artists: [A]? }
             let is_playing: Bool; let progress_ms: Double?; let item: Item?
         }
         let r = try JSONDecoder().decode(R.self, from: data)
         guard let i = r.item else { return nil }
-        return Track(title: i.name, artist: i.artists.first?.name ?? "", duration: i.duration_ms / 1000,
+        return Track(title: i.name, artist: i.artists?.first?.name ?? "", duration: i.duration_ms / 1000,
                      position: (r.progress_ms ?? 0) / 1000, isPlaying: r.is_playing, fetchedAt: .now)
     }
 
     private static func accessToken() async throws -> String {
-        if let a = d.string(forKey: "spAccess"), let exp = d.object(forKey: "spExpiry") as? Date, exp > .now { return a }
-        guard let r = d.string(forKey: "spRefresh") else { throw URLError(.userAuthenticationRequired) }
+        if let a = Keychain.get("spAccess"), let exp = Shared.defaults.object(forKey: "spExpiry") as? Date, exp > .now { return a }
+        guard let r = Keychain.get("spRefresh") else { throw URLError(.userAuthenticationRequired) }
         try await token(["grant_type": "refresh_token", "refresh_token": r, "client_id": clientID])
-        guard let a = d.string(forKey: "spAccess") else { throw URLError(.userAuthenticationRequired) }
+        guard let a = Keychain.get("spAccess") else { throw URLError(.userAuthenticationRequired) }
         return a
     }
 
     private static func token(_ form: [String: String]) async throws {
-        var req = URLRequest(url: URL(string: "https://accounts.spotify.com/api/token")!)
+        var req = URLRequest(url: URL(string: "https://accounts.spotify.com/api/token")!, timeoutInterval: 10)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         var c = URLComponents()
         c.queryItems = form.map { URLQueryItem(name: $0.key, value: $0.value) }
         req.httpBody = c.percentEncodedQuery?.data(using: .utf8)
         let (data, resp) = try await URLSession.shared.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.userAuthenticationRequired) }
+        let status = (resp as? HTTPURLResponse)?.statusCode
+        // 400 on refresh = access revoked; forget the dead token so the app asks to reconnect.
+        if status == 400, form["grant_type"] == "refresh_token" { disconnect() }
+        guard status == 200 else { throw URLError(.userAuthenticationRequired) }
         struct T: Decodable { let access_token: String; let expires_in: Double; let refresh_token: String? }
         let t = try JSONDecoder().decode(T.self, from: data)
-        d.set(t.access_token, forKey: "spAccess")
-        d.set(Date.now.addingTimeInterval(t.expires_in - 60), forKey: "spExpiry")
-        if let r = t.refresh_token { d.set(r, forKey: "spRefresh") }
+        try Keychain.set("spAccess", t.access_token)
+        if let r = t.refresh_token { try Keychain.set("spRefresh", r) }
+        Shared.defaults.set(Date.now.addingTimeInterval(t.expires_in - 60), forKey: "spExpiry")
     }
 
     private static func base64url(_ data: Data) -> String {

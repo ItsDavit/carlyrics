@@ -41,6 +41,13 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                     if source == "spotify" {
                         Button(spotifyConnected ? "Reconnect Spotify" : "Connect Spotify") { Task { await connectSpotify() } }
+                        if spotifyConnected {
+                            Button("Disconnect Spotify", role: .destructive) {
+                                Spotify.disconnect()
+                                spotifyConnected = false
+                                WidgetCenter.shared.reloadAllTimelines()
+                            }
+                        }
                     }
                 }
 
@@ -71,12 +78,16 @@ struct SettingsView: View {
     }
 
     private func connectSpotify() async {
+        guard Spotify.hasClientID else { status = "Add your Spotify Client ID in Shared/NowPlaying.swift first"; return }
         do {
-            let verifier = Spotify.newVerifier()
-            let callback = try await webAuth.authenticate(using: Spotify.authorizeURL(verifier: verifier), callbackURLScheme: "carlyrics")
-            try await Spotify.finishLogin(callback: callback, verifier: verifier)
+            let verifier = Spotify.random(), state = Spotify.random()
+            // Ephemeral: no cookies kept in the login browser, so the Spotify session isn't left behind.
+            let callback = try await webAuth.authenticate(using: Spotify.authorizeURL(verifier: verifier, state: state),
+                                                          callbackURLScheme: "carlyrics", preferredBrowserSession: .ephemeral)
+            try await Spotify.finishLogin(callback: callback, verifier: verifier, state: state)
             spotifyConnected = true
             status = "Spotify connected"
+            WidgetCenter.shared.reloadAllTimelines()
         } catch {
             status = "Spotify login failed: \(error.localizedDescription)"
         }

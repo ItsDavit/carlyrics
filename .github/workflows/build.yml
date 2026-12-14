@@ -1,14 +1,21 @@
 # Builds on a cloud Mac: runs the tests, then makes CarLyrics.ipa (unsigned) to sideload from Windows.
 name: build
 on: [push, workflow_dispatch]
+permissions:
+  contents: read # the build only reads the code
 defaults:
   run:
     shell: bash
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-15 # macos-26 machines were too scarce to start a job
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pick newest Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" && xcodebuild -version
       - run: brew install xcodegen && xcodegen
 
       - name: Test (simulator)

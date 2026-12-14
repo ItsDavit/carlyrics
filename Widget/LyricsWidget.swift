@@ -15,6 +15,9 @@ struct Provider: TimelineProvider {
     // It reloads once per song end. Pausing or seeking drifts until the next reload or until you open the app.
     private func makeTimeline() async -> Timeline<LyricEntry> {
         let now = Date.now
+        if Shared.defaults.string(forKey: Key.source) == "spotify", !Spotify.isConnected {
+            return Timeline(entries: [LyricEntry(date: now, line: "Open CarLyrics", next: "to connect Spotify")], policy: .never)
+        }
         guard let t = await NowPlaying.current() else {
             return Timeline(entries: [LyricEntry(date: now, line: "Nothing playing", next: "")], policy: .after(now.addingTimeInterval(10 * 60)))
         }
@@ -22,7 +25,8 @@ struct Provider: TimelineProvider {
             return Timeline(entries: [LyricEntry(date: now, line: "Paused", next: t.title)], policy: .after(now.addingTimeInterval(5 * 60)))
         }
         let songStart = t.fetchedAt.addingTimeInterval(-t.position)
-        let songEnd = songStart.addingTimeInterval(t.duration + 1)
+        // At least 30 s out: a zero-length or stale track would otherwise reload in a loop and burn the daily budget.
+        let songEnd = max(songStart.addingTimeInterval(t.duration + 1), now.addingTimeInterval(30))
         let lines = (try? await Lyrics.fetch(title: t.title, artist: t.artist, duration: t.duration)) ?? []
         let entries = LRC.schedule(lines, songStart: songStart, now: now)
         return Timeline(entries: entries.isEmpty ? [LyricEntry(date: now, line: t.title, next: t.artist)] : entries,
