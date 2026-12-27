@@ -33,4 +33,8 @@ When the widget reloads, it asks what's playing (Apple Music through MediaPlayer
 - **Spotify:** a development-mode app works for its owner plus up to 5 users added in the dashboard, and the owner needs Premium. Public release needs Spotify's extended quota approval.
 - **Sideloading with a free Apple ID:** Sideloadly may rename the App Group. If it does, the widget can't see your settings or Spotify sign-in.
 - **App Store:** lyrics need a commercial license (for example Musixmatch) for a public app. Apple may also reject reading text on CarPlay as driver distraction. Personal sideloaded builds avoid both problems.
-- **Unverified:** written on Windows and never compiled. Expect small Xcode fixes. Also check that `MPMusicPlayerController` returns the current song inside the widget extension. If it doesn't, have the app save the track to the App Group instead.
+- **Unverified:** builds with Xcode 26.3 and passes its tests on an iOS 26 simulator, but hasn't run on a real iPhone or in CarPlay. Check that `MPMusicPlayerController` returns the current song inside the widget extension. If it doesn't, have the app save the track to the App Group instead.
+
+## License
+
+The code is under the [MIT License](LICENSE). It doesn't cover the lyrics, which belong to their owners.
