@@ -23,7 +23,26 @@ jobs:
           SIM=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS-26' in k for x in v if x['name'].startswith('iPhone')))")
           echo "Simulator: $SIM"
           xcodebuild test -project CarLyrics.xcodeproj -scheme CarLyrics -destination "id=$SIM" \
-            -parallel-testing-enabled NO -resultBundlePath result.xcresult CODE_SIGN_IDENTITY=-
+            -parallel-testing-enabled NO -resultBundlePath result.xcresult -derivedDataPath build CODE_SIGN_IDENTITY=-
+          echo "SIM=$SIM" >> "$GITHUB_ENV"
+      # Outside XCTest, which keeps apps awake. A suspended app uses no CPU time at all.
+      - name: Stays awake in the background
+        run: |
+          xcrun simctl bootstatus "$SIM" -b >/dev/null
+          xcrun simctl install "$SIM" build/Build/Products/Debug-iphonesimulator/CarLyrics.app
+          xcrun simctl privacy "$SIM" grant media-library com.example.CarLyrics
+          check() {
+            PID=$(xcrun simctl launch --terminate-running-process "$SIM" com.example.CarLyrics -live "$1" | awk '{print $2}')
+            sleep 10
+            xcrun simctl launch "$SIM" com.apple.mobilesafari >/dev/null
+            sleep 40; A=$(ps -o stat=,time= -p "$PID" || echo gone)
+            sleep 40; B=$(ps -o stat=,time= -p "$PID" || echo gone)
+            echo "BGCHECK live=$1 pid=$PID after40s=[$A] after80s=[$B]"
+            xcrun simctl spawn "$SIM" log show --last 95s --style compact --predicate "process == 'runningboardd' AND eventMessage CONTAINS '$PID'" \
+              | grep -iE "suspend|audio|MediaPlayback" | cut -c1-260 | sed 's/^/BGLOG /' | tail -12 || true
+          }
+          check YES
+          check NO
       - name: Export screenshots
         if: always()
         run: xcrun xcresulttool export attachments --path result.xcresult --output-path screenshots
