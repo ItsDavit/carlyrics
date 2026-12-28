@@ -25,8 +25,10 @@ enum NowPlaying {
 /// Spotify tokens live in the Keychain, shared with the widget through the App Group, readable only on this device.
 enum Keychain {
     private static func query(_ key: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "CarLyrics",
-         kSecAttrAccount as String: key, kSecAttrAccessGroup as String: Shared.appGroup]
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "CarLyrics",
+                                kSecAttrAccount as String: key]
+        if let group = Shared.appGroup { q[kSecAttrAccessGroup as String] = group }
+        return q
     }
 
     static func get(_ key: String) -> String? {
@@ -50,11 +52,16 @@ enum Keychain {
     }
 }
 
+struct SpotifyError: LocalizedError { let errorDescription: String? }
+
 enum Spotify {
-    static let clientID = "YOUR_SPOTIFY_CLIENT_ID" // from developer.spotify.com/dashboard
+    /// Pasted in by the user, from developer.spotify.com/dashboard. Not a secret.
+    static var clientID: String { cleanID(Shared.defaults.string(forKey: Key.spotifyClientID) ?? "") }
     static let redirectURI = "carlyrics://spotify"  // add this exact URI in the Spotify dashboard
-    static var hasClientID: Bool { clientID != "YOUR_SPOTIFY_CLIENT_ID" }
     static var isConnected: Bool { Keychain.get("spRefresh") != nil }
+
+    static func cleanID(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+    static func isClientID(_ s: String) -> Bool { cleanID(s).count == 32 && cleanID(s).allSatisfy(\.isHexDigit) }
 
     static func disconnect() {
         try? Keychain.set("spAccess", nil)
@@ -97,7 +104,12 @@ enum Spotify {
         var req = URLRequest(url: URL(string: "https://api.spotify.com/v1/me/player/currently-playing")!, timeoutInterval: 10)
         req.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
         let (data, resp) = try await URLSession.shared.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil } // 204 = nothing playing
+        switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200: break
+        case 204: return nil // nothing playing
+        case 403: throw SpotifyError(errorDescription: "Spotify said no. The account that made the Client ID needs Premium, and any other account must be added under User Management on the developer page.")
+        case let code: throw SpotifyError(errorDescription: "Spotify isn't answering properly (\(code)). Try again in a minute.")
+        }
         struct R: Decodable {
             // Podcasts have no artists, so it's optional.
             struct Item: Decodable { struct A: Decodable { let name: String }; let name: String; let duration_ms: Double; let artists: [A]? }

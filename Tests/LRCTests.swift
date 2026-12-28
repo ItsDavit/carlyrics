@@ -1,4 +1,5 @@
 import XCTest
+@testable import CarLyrics
 
 final class LRCTests: XCTestCase {
     func testParseSkipsTagsAndExpandsRepeatedTimestamps() {

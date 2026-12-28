@@ -7,9 +7,9 @@ defaults:
   run:
     shell: bash
 jobs:
-  build:
+  test:
     runs-on: macos-15 # macos-26 machines were too scarce to start a job
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,7 +22,27 @@ jobs:
         run: |
           SIM=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS-26' in k for x in v if x['name'].startswith('iPhone')))")
           echo "Simulator: $SIM"
-          xcodebuild test -project CarLyrics.xcodeproj -scheme CarLyrics -destination "id=$SIM" CODE_SIGNING_ALLOWED=NO
+          xcodebuild test -project CarLyrics.xcodeproj -scheme CarLyrics -destination "id=$SIM" \
+            -parallel-testing-enabled NO -resultBundlePath result.xcresult CODE_SIGN_IDENTITY=-
+      - name: Export screenshots
+        if: always()
+        run: xcrun xcresulttool export attachments --path result.xcresult --output-path screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots
+
+  build:
+    runs-on: macos-15 # macos-26 machines were too scarce to start a job
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pick newest Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" && xcodebuild -version
+      - run: brew install xcodegen && xcodegen
 
       - name: Build for iPhone
         run: |

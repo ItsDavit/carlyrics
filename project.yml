@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "2"
     DEVELOPMENT_TEAM: ""   # your Apple team ID
 
 targets:
@@ -31,7 +31,7 @@ targets:
       properties:
         com.apple.security.application-groups: [group.com.example.carlyrics]
     scheme:
-      testTargets: [CarLyricsTests]
+      testTargets: [CarLyricsTests, CarLyricsUITests]
 
   LyricsWidget:
     type: app-extension
@@ -55,4 +55,19 @@ targets:
   CarLyricsTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests, Shared/LRC.swift]
+    sources: [Tests]
+    dependencies:
+      - target: CarLyrics
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  CarLyricsUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: CarLyrics
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES

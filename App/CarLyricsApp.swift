@@ -18,7 +18,9 @@ struct SettingsView: View {
     @AppStorage(Key.bgHex, store: Shared.defaults) private var bgHex = "000000"
     @AppStorage(Key.showNext, store: Shared.defaults) private var showNext = true
     @AppStorage(Key.align, store: Shared.defaults) private var align = "center"
+    @AppStorage(Key.spotifyClientID, store: Shared.defaults) private var clientID = ""
     @State private var spotifyConnected = Spotify.isConnected
+    @State private var spotifyStatus = ""
     @State private var status = ""
     @State private var preview = LyricEntry(date: .now, line: "Your lyrics appear here", next: "and the next line here")
 
@@ -39,16 +41,7 @@ struct SettingsView: View {
                         Text("Spotify").tag("spotify")
                     }
                     .pickerStyle(.segmented)
-                    if source == "spotify" {
-                        Button(spotifyConnected ? "Reconnect Spotify" : "Connect Spotify") { Task { await connectSpotify() } }
-                        if spotifyConnected {
-                            Button("Disconnect Spotify", role: .destructive) {
-                                Spotify.disconnect()
-                                spotifyConnected = false
-                                WidgetCenter.shared.reloadAllTimelines()
-                            }
-                        }
-                    }
+                    if source == "spotify" { spotifyRows }
                 }
 
                 Section("Look") {
@@ -67,18 +60,51 @@ struct SettingsView: View {
                 Section {
                     Text("Add the Lyrics widget (small) to your Home Screen. On iOS 26 it also shows on CarPlay's widget screen.")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if Shared.appGroup == nil {
+                        Text("The tool that installed this app turned off App Groups, so the widget can't see these settings. Reinstall with App Groups allowed.")
+                            .font(.footnote).foregroundStyle(.red)
+                    }
                 }
             }
             .navigationTitle("CarLyrics")
         }
         .task { MPMediaLibrary.requestAuthorization { _ in } } // Apple Music now-playing needs this
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { WidgetCenter.shared.reloadAllTimelines() } // push new settings to the widget
+            if phase == .active { spotifyConnected = Spotify.isConnected } // the widget may have dropped a revoked login
+            else { WidgetCenter.shared.reloadAllTimelines() } // push new settings to the widget
         }
     }
 
+    @ViewBuilder private var spotifyRows: some View {
+        if spotifyConnected {
+            Label("Spotify connected", systemImage: "checkmark.circle.fill")
+            Button("Disconnect Spotify", role: .destructive) {
+                Spotify.disconnect()
+                spotifyConnected = false
+                spotifyStatus = ""
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        } else {
+            Text("One-time setup: create an app on Spotify's developer page (needs Premium), paste in the redirect address, tick Web API, then paste its Client ID here.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Link("1. Open Spotify developer page", destination: URL(string: "https://developer.spotify.com/dashboard")!)
+            Button("2. Copy redirect address") {
+                UIPasteboard.general.string = Spotify.redirectURI
+                spotifyStatus = "Copied \(Spotify.redirectURI)"
+            }
+            TextField("3. Paste Client ID", text: $clientID)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("4. Connect Spotify") { Task { await connectSpotify() } }
+                .disabled(!Spotify.isClientID(clientID))
+            if !clientID.isEmpty && !Spotify.isClientID(clientID) {
+                Text("A Client ID is 32 letters and numbers.").font(.footnote).foregroundStyle(.red)
+            }
+        }
+        if !spotifyStatus.isEmpty { Text(spotifyStatus).font(.footnote).foregroundStyle(.secondary) }
+    }
+
     private func connectSpotify() async {
-        guard Spotify.hasClientID else { status = "Add your Spotify Client ID in Shared/NowPlaying.swift first"; return }
+        spotifyStatus = ""
         do {
             let verifier = Spotify.random(), state = Spotify.random()
             // Ephemeral: no cookies kept in the login browser, so the Spotify session isn't left behind.
@@ -86,10 +112,12 @@ struct SettingsView: View {
                                                           callbackURLScheme: "carlyrics", preferredBrowserSession: .ephemeral)
             try await Spotify.finishLogin(callback: callback, verifier: verifier, state: state)
             spotifyConnected = true
-            status = "Spotify connected"
-            WidgetCenter.shared.reloadAllTimelines()
+            _ = try await Spotify.currentlyPlaying() // proves the account is really allowed in, not just signed in
+            await loadNowPlaying()
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            // Closing the login page isn't an error.
         } catch {
-            status = "Spotify login failed: \(error.localizedDescription)"
+            spotifyStatus = error.localizedDescription
         }
     }
 

@@ -10,7 +10,7 @@ An iPhone app with a lyrics widget. On iOS 26 and later, small widgets also appe
 
 1. Install Xcode 26 and XcodeGen (`brew install xcodegen`), then run `xcodegen` in this folder.
 2. Open `CarLyrics.xcodeproj`. Set your team, and change `com.example` / `group.com.example.carlyrics` to IDs you own. The App Group appears in `project.yml` and `Shared/Settings.swift`.
-3. Spotify: create an app at developer.spotify.com, add the redirect URI `carlyrics://spotify`, and paste the client ID into `Shared/NowPlaying.swift`.
+3. Spotify: create an app at developer.spotify.com (needs Premium), add the redirect URI `carlyrics://spotify`, tick Web API, and paste its Client ID into the CarLyrics app.
 4. Run on an iPhone. Add the small **Lyrics** widget. In CarPlay, swipe to the widgets screen.
 5. Tests: `Cmd+U` (LRC parsing and line scheduling).
 
@@ -31,7 +31,7 @@ When the widget reloads, it asks what's playing (Apple Music through MediaPlayer
 - **Pause and seek:** the widget can't detect them, so lyrics drift until the next song or until you open the app and tap "Load what's playing now".
 - **Refresh budget:** iOS allows a widget only a few dozen reloads a day, roughly one per song here. After hours of driving, the widget may lag a song behind.
 - **Spotify:** a development-mode app works for its owner plus up to 5 users added in the dashboard, and the owner needs Premium. Public release needs Spotify's extended quota approval.
-- **Sideloading with a free Apple ID:** Sideloadly may rename the App Group. If it does, the widget can't see your settings or Spotify sign-in.
+- **Sideloading:** if the tool renames the App Group, the app finds the new name by itself. If the tool removes it, the app says so, and the widget can't see your settings or Spotify sign-in.
 - **App Store:** lyrics need a commercial license (for example Musixmatch) for a public app. Apple may also reject reading text on CarPlay as driver distraction. Personal sideloaded builds avoid both problems.
 - **Unverified:** builds with Xcode 26.3 and passes its tests on an iOS 26 simulator, but hasn't run on a real iPhone or in CarPlay. Check that `MPMusicPlayerController` returns the current song inside the widget extension. If it doesn't, have the app save the track to the App Group instead.
 
