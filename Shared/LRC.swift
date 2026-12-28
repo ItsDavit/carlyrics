@@ -1,6 +1,6 @@
 import Foundation
 
-struct LyricLine: Equatable { let time: TimeInterval; let text: String }
+struct LyricLine: Equatable, Codable { let time: TimeInterval; let text: String }
 struct LyricEntry: Equatable { let date: Date; let line: String; let next: String }
 
 enum LRC {

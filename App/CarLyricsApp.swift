@@ -19,6 +19,7 @@ struct SettingsView: View {
     @AppStorage(Key.showNext, store: Shared.defaults) private var showNext = true
     @AppStorage(Key.align, store: Shared.defaults) private var align = "center"
     @AppStorage(Key.spotifyClientID, store: Shared.defaults) private var clientID = ""
+    @AppStorage(Key.live, store: Shared.defaults) private var live = true
     @State private var spotifyConnected = Spotify.isConnected
     @State private var spotifyStatus = ""
     @State private var status = ""
@@ -44,6 +45,12 @@ struct SettingsView: View {
                     if source == "spotify" { spotifyRows }
                 }
 
+                Section {
+                    Toggle("Update lyrics automatically", isOn: $live)
+                } footer: {
+                    Text("Keeps CarLyrics running in the background. Open it once after restarting your phone, and don't swipe it away.")
+                }
+
                 Section("Look") {
                     LabeledContent("Text size \(Int(fontSize))") { Slider(value: $fontSize, in: 12...40, step: 1) }
                     Toggle("Bold", isOn: $bold)
@@ -58,7 +65,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("Add the Lyrics widget (small) to your Home Screen. On iOS 26 it also shows on CarPlay's widget screen.")
+                    Text("For CarPlay: on your iPhone, open Settings > General > CarPlay > your car > Widgets > Add Widgets, then pick Lyrics. In the car it's on the widgets screen, not with the app icons.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if Shared.appGroup == nil {
                         Text("The tool that installed this app turned off App Groups, so the widget can't see these settings. Reinstall with App Groups allowed.")
@@ -69,7 +76,9 @@ struct SettingsView: View {
             .navigationTitle("CarLyrics")
         }
         .task { MPMediaLibrary.requestAuthorization { _ in } } // Apple Music now-playing needs this
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: live) { LiveSync.shared.set(live) }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { LiveSync.shared.set(live) }
             if phase == .active { spotifyConnected = Spotify.isConnected } // the widget may have dropped a revoked login
             else { WidgetCenter.shared.reloadAllTimelines() } // push new settings to the widget
         }
@@ -123,10 +132,10 @@ struct SettingsView: View {
 
     private func loadNowPlaying() async {
         WidgetCenter.shared.reloadAllTimelines() // also resyncs the widget after a pause or seek
-        guard let t = await NowPlaying.current() else { status = "Nothing playing"; return }
+        guard let t = try? await NowPlaying.current() else { status = "Nothing playing"; return }
         let lines = (try? await Lyrics.fetch(title: t.title, artist: t.artist, duration: t.duration)) ?? []
         let now = Date.now
-        preview = LRC.schedule(lines, songStart: t.fetchedAt.addingTimeInterval(-t.position), now: now).first
+        preview = LRC.schedule(lines, songStart: t.songStart, now: now).first
             ?? LyricEntry(date: now, line: t.title, next: t.artist)
         status = lines.isEmpty ? "\(t.title) — no synced lyrics found" : "\(t.title) — \(t.artist)"
     }

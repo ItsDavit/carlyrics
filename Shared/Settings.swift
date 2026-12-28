@@ -24,6 +24,7 @@ enum Shared {
 enum Key {
     static let source = "source"        // "apple" | "spotify"
     static let spotifyClientID = "spotifyClientID"
+    static let live = "live"            // keep running in the background to update the widget
     static let fontSize = "fontSize"
     static let bold = "bold"
     static let textHex = "textHex"

@@ -3,12 +3,36 @@ import Foundation
 import MediaPlayer
 import Security
 
-struct Track { let title: String; let artist: String; let duration: TimeInterval; let position: TimeInterval; let isPlaying: Bool; let fetchedAt: Date }
+struct Track: Codable {
+    let title: String; let artist: String; let duration: TimeInterval; let position: TimeInterval; let isPlaying: Bool; let fetchedAt: Date
+    var songStart: Date { fetchedAt.addingTimeInterval(-position) }
+
+    /// True when the widget needs a new timeline: another song, play/pause, or a jump of over 2 s (seek or repeat).
+    static func changed(_ a: Track?, _ b: Track?) -> Bool {
+        guard let a, let b else { return (a == nil) != (b == nil) }
+        return a.title != b.title || a.artist != b.artist || a.isPlaying != b.isPlaying
+            || (b.isPlaying && abs(a.songStart.timeIntervalSince(b.songStart)) > 2)
+    }
+}
+
+/// What the app last saw playing, handed to the widget so it doesn't have to ask the player itself.
+struct Snapshot: Codable {
+    let track: Track?; let lines: [LyricLine]; let savedAt: Date
+
+    func save() { Shared.defaults.set(try? JSONEncoder().encode(self), forKey: "snapshot") }
+
+    /// nil when the app has stopped updating it (it does so at least once a minute during a song).
+    static func fresh() -> Snapshot? {
+        guard let d = Shared.defaults.data(forKey: "snapshot"), let s = try? JSONDecoder().decode(Snapshot.self, from: d),
+              Date.now.timeIntervalSince(s.savedAt) < 90 else { return nil }
+        return s
+    }
+}
 
 enum NowPlaying {
-    static func current() async -> Track? {
+    static func current() async throws -> Track? {
         switch Shared.defaults.string(forKey: Key.source) ?? "apple" {
-        case "spotify": return try? await Spotify.currentlyPlaying()
+        case "spotify": return try await Spotify.currentlyPlaying()
         default: return await appleMusic()
         }
     }
@@ -139,7 +163,8 @@ enum Spotify {
         let (data, resp) = try await URLSession.shared.data(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode
         // 400 on refresh = access revoked; forget the dead token so the app asks to reconnect.
-        if status == 400, form["grant_type"] == "refresh_token" { disconnect() }
+        // Unless the app and widget refreshed at once and the other one already stored a newer token.
+        if status == 400, let sent = form["refresh_token"], sent == Keychain.get("spRefresh") { disconnect() }
         guard status == 200 else { throw URLError(.userAuthenticationRequired) }
         struct T: Decodable { let access_token: String; let expires_in: Double; let refresh_token: String? }
         let t = try JSONDecoder().decode(T.self, from: data)
