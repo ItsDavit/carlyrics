@@ -20,7 +20,8 @@ final class BackgroundUITests: XCTestCase {
 
     private func stateAfterLeaving(_ app: XCUIApplication) -> XCUIApplication.State {
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 45)
+        // Not Thread.sleep: that blocks the state updates and `state` stays at foreground.
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "time passes")], timeout: 45)
         return app.state
     }
 }
