@@ -23,6 +23,8 @@ targets:
     info:
       path: App/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         # No CFBundleURLTypes on purpose: the login sheet catches carlyrics:// itself, so other apps can't send us links.
         NSAppleMusicUsageDescription: Shows lyrics for the song playing in Apple Music.
@@ -43,6 +45,8 @@ targets:
     info:
       path: Widget/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Lyrics
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
